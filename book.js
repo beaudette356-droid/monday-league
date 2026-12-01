@@ -7,7 +7,6 @@ import {
 } from "./common.js";
 
 const $ = (id) => document.getElementById(id);
-const CHIPS = ["#bfe0c9", "#f3e1b3", "#cfe3f0", "#f6cfc4"];
 const SLOT_STYLE = { early: ["#fbf1d9", "#a87a1c"], late: ["#e4ecf4", "#2c5a86"] };
 const MAX = LEAGUE.maxPerBay;
 const SHOW_WEEKS = 8; // players see this many upcoming Mondays; past Mondays drop off
@@ -182,15 +181,13 @@ function renderSlots() {
       const id = slotId(date, s.id, b);
       const wl = waiting(date, s.id, b);
       const myPos = wl.findIndex((w) => w.uid === state.me.uid) + 1;
-      const bars = Array.from({ length: MAX }, (_, i) => '<i class="' + (ps[i] ? (ps[i].uid === state.me.uid ? "me" : "on") : "") + '"></i>').join("");
-      const seats = Array.from({ length: MAX }, (_, i) => {
+      const rows = Array.from({ length: MAX }, (_, i) => {
         const p = ps[i];
-        if (!p) return closed
-          ? '<li class="seat"><span class="open" aria-hidden="true">–</span><span class="empty">Not available</span></li>'
-          : '<li class="seat"><span class="open" aria-hidden="true">+</span><span class="empty">Open spot</span></li>';
+        const pos = '<span class="lb-pos">' + (i + 1) + "</span>";
+        if (!p) return '<li class="lb-row open">' + pos + '<span class="lb-name">' + (closed ? "Released" : '<span class="sr-only">Open spot</span>') + "</span></li>";
         const me = p.uid === state.me.uid;
-        const cls = me ? (state.fresh === id ? "av pop mine" : "av mine") : "av";
-        return '<li class="seat"><span class="' + cls + '" style="background:' + (me ? "#ffd24a" : CHIPS[i % 4]) + '">' + esc(initials(p.name)) + '</span><span class="name">' + esc(p.name) + "</span>" + (me ? '<span class="you">You</span>' : "") + "</li>";
+        return '<li class="lb-row' + (me ? " me" : "") + (me && state.fresh === id ? " flip" : "") + '">' + pos +
+          '<span class="lb-name">' + esc(p.name) + "</span>" + (me ? '<span class="lb-you">You</span>' : "") + "</li>";
       }).join("");
       const waitLine = closed ? '<p class="closed-msg">This bay has been released back to The Bunker for the night.</p>' : wl.length
         ? '<p class="waitline"><span class="waitdot" aria-hidden="true"></span>' + wl.length + " on the waitlist" + (myPos ? " · you're #" + myPos : "") + "</p>"
@@ -207,8 +204,9 @@ function renderSlots() {
       else if (full) btn = '<button type="button" class="btn btn-dark btn-block" data-act="wait"' + attrs + '>Full · Join the waitlist</button>';
       else btn = '<button type="button" class="btn btn-primary btn-block" data-act="join"' + attrs + '>' + (mine ? "Move me to Bay " + b : "Book Bay " + b) + "</button>";
       return '<article class="bay' + (isMine ? " is-mine" : "") + (closed ? " is-closed" : "") + '" style="animation-delay:' + (0.08 * n++) + 's">' +
-        '<div class="bay-top"><span class="bay-num" aria-hidden="true">' + b + '</span><div class="bay-title"><b>Bay ' + b + "</b><span>" + (closed ? "Closed" : ps.length + " of " + MAX + " booked") + '</span></div><div class="bars" aria-hidden="true">' + bars + "</div></div>" +
-        '<ul class="seats">' + seats + "</ul>" + waitLine + '<div class="bay-foot">' + btn + "</div></article>";
+        '<div class="lb"><div class="lb-head"><b>Bay ' + b + "</b><span>" + (closed ? "Closed" : ps.length + " of " + MAX + " booked") + "</span></div>" +
+        '<div class="lb-cols" aria-hidden="true"><span>Pos</span><span>Player</span></div>' +
+        '<ol class="lb-rows" aria-label="Bay ' + b + ' players">' + rows + "</ol></div>" + waitLine + '<div class="bay-foot">' + btn + "</div></article>";
     }).join("");
     return '<section><div class="slot-head"><span class="slot-icon" style="background:' + bg + ";color:" + fg + '">' + esc(s.short) + '</span><div><h2>' + esc(s.name) + '</h2><span class="when">' + esc(s.time) + " · " + esc(fmtDate(date, { weekday: "long", month: "long", day: "numeric" })) + '</span></div></div><div class="bays">' + cards + "</div></section>";
   }).join("") +
