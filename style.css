@@ -310,3 +310,6 @@ a.brand-tag{text-decoration:none}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 @media (max-width:420px){.lb-row{grid-template-columns:40px 1fr auto}.lb-cols{grid-template-columns:40px 1fr}.lb-name{font-size:20px}}
 
+/* admin: edit a player in place */
+table.data tr.edit-row td{background:#fbf8ef;text-align:left;padding:16px 20px}
+table.data tr.edit-row:hover td{background:#fbf8ef}

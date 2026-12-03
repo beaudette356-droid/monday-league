@@ -13,7 +13,7 @@ const MAX = LEAGUE.maxPerBay;
 const state = {
   tab: "players", q: "", players: [], weeks: [], slots: {}, admins: [],
   waitlist: [], broadcasts: [], announcement: null, annDraft: null, mailDraft: { subject: "", body: "" },
-  editing: null, draft: {}, bookWeek: null, armed: null, pending: false, loaded: { p: false, w: false, s: false, a: false }
+  editing: null, draft: {}, pEdit: null, pDraft: null, bookWeek: null, armed: null, pending: false, loaded: { p: false, w: false, s: false, a: false }
 };
 
 wireSignOut();
@@ -119,7 +119,7 @@ function renderPlayers() {
     '<section class="panel rise"><div class="panel-bar">' +
       '<label class="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5b6b62" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input type="search" id="q" aria-label="Search players" placeholder="Search name, email or phone" value="' + esc(state.q) + '"></label>' +
       '<div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-outline btn-sm" id="copy-emails">Copy all emails</button><button type="button" class="btn btn-dark btn-sm" id="csv">Download CSV</button></div>' +
-    '</div><div class="table-scroll"><table class="data"><thead><tr><th>Player</th><th>Email</th><th>Phone</th><th>Joined</th><th>Next Monday</th><th>Account</th></tr></thead><tbody id="rows"></tbody></table></div>' +
+    '</div><div class="table-scroll"><table class="data"><thead><tr><th>Player</th><th>Email</th><th>Phone</th><th>Joined</th><th>Next Monday</th><th><span class="sr-only">Actions</span></th></tr></thead><tbody id="rows"></tbody></table></div>' +
     '<p id="none" class="muted hidden" style="margin:0;padding:24px 20px">No players match that search.</p>' +
     '<p class="small muted" style="margin:0;padding:12px 20px 16px">Removing a player deletes their league profile and bookings. Their login stays until you delete it in Firebase › Authentication.</p></section>';
   $("q").addEventListener("input", (e) => { state.q = e.target.value; renderRows(); });
@@ -137,15 +137,26 @@ function renderRows() {
   const q = state.q.trim().toLowerCase();
   const list = state.players.filter((p) => !q || [p.name, p.email, p.phone].join(" ").toLowerCase().includes(q));
   $("rows").innerHTML = list.map((p, i) => {
+    if (state.pEdit === p.uid) return editRow(p);
     const tel = String(p.phone || "").replace(/[^0-9+]/g, "");
     return "<tr><td><span class=\"person\"><span class=\"avatar\" style=\"background:" + CHIPS[i % 4] + "\">" + esc(initials(p.name)) + "</span>" + esc(p.name) + "</span></td>" +
       '<td><a href="mailto:' + esc(p.email) + '">' + esc(p.email) + "</a></td>" +
       '<td class="nowrap">' + (tel ? '<a href="tel:' + esc(tel) + '">' + esc(p.phone) + "</a>" : "") + "</td>" +
       '<td class="nowrap muted">' + esc(joined(p)) + "</td>" +
       '<td class="nowrap">' + esc(nw ? bookingOf(p.uid, nw.date) || "Not booked" : "") + "</td>" +
-      '<td><button type="button" class="btn-danger-quiet" data-remove="' + esc(p.uid) + '">' + (p.uid === user.uid ? "You" : "Remove") + "</button></td></tr>";
+      '<td class="nowrap"><button type="button" class="btn btn-outline btn-sm" data-edit="' + esc(p.uid) + '">Edit</button> ' +
+      (p.uid === user.uid ? "" : '<button type="button" class="btn-danger-quiet" data-remove="' + esc(p.uid) + '">Remove</button>') + "</td></tr>";
   }).join("");
   $("none").classList.toggle("hidden", list.length > 0);
+  wireEditRow();
+  $("rows").querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => {
+    const p = state.players.find((x) => x.uid === b.dataset.edit);
+    if (!p) return;
+    state.pEdit = p.uid;
+    state.pDraft = { name: p.name || "", email: p.email || "", phone: p.phone || "" };
+    renderRows();
+    const f = document.getElementById("pe-name"); if (f) f.focus();
+  }));
   $("rows").querySelectorAll("[data-remove]").forEach((b) => b.addEventListener("click", async () => {
     const uid = b.dataset.remove;
     if (uid === user.uid) return;
@@ -153,6 +164,59 @@ function renderRows() {
     state.armed = null;
     try { await removePlayer(uid); toast("Player removed."); } catch (err) { fail(err); }
   }));
+}
+
+function editRow(p) {
+  const d = state.pDraft || {};
+  return '<tr class="edit-row"><td colspan="6"><form id="pe-form" class="week-edit" novalidate>' +
+    '<b style="grid-column:1/-1;font-size:16px">Editing ' + esc(p.name) + "</b>" +
+    '<label class="field">Name shown on the tee sheet<input id="pe-name" maxlength="40" required value="' + esc(d.name) + '"></label>' +
+    '<label class="field">Email for league emails<input id="pe-email" type="email" required value="' + esc(d.email) + '"></label>' +
+    '<label class="field">Phone<input id="pe-phone" type="tel" maxlength="30" value="' + esc(d.phone) + '"></label>' +
+    '<p class="small muted" style="grid-column:1/-1;margin:0;text-align:left">Changing the email changes where league emails go. It doesn\'t change the email ' + esc(p.name) + ' signs in with.</p>' +
+    '<div class="week-actions"><button type="submit" class="btn btn-primary btn-sm" id="pe-save">Save changes</button><button type="button" class="btn btn-outline btn-sm" id="pe-cancel">Cancel</button></div>' +
+    "</form></td></tr>";
+}
+
+function wireEditRow() {
+  const form = document.getElementById("pe-form");
+  if (!form) return;
+  ["name", "email", "phone"].forEach((k) => $("pe-" + k).addEventListener("input", (e) => { state.pDraft[k] = e.target.value; }));
+  $("pe-cancel").addEventListener("click", () => { state.pEdit = null; state.pDraft = null; renderRows(); });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const uid = state.pEdit;
+    const old = state.players.find((x) => x.uid === uid);
+    if (!old) return;
+    const name = state.pDraft.name.trim().replace(/\s+/g, " ");
+    const email = state.pDraft.email.trim();
+    const phone = state.pDraft.phone.trim();
+    if (!name || name.length > 40) return toast("Enter a name (up to 40 characters).", "error");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return toast("That email doesn't look right.", "error");
+    if (phone.length > 30) return toast("Phone number is too long.", "error");
+    if (name.toLowerCase() !== String(old.name || "").toLowerCase() &&
+        state.players.some((x) => x.uid !== uid && String(x.name || "").trim().toLowerCase() === name.toLowerCase()))
+      return toast("Another player already uses that name.", "error");
+    const btn = $("pe-save"); btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      await setDoc(doc(db, "players", uid), { name, email, phone }, { merge: true });
+      let moved = 0;
+      if (name !== old.name) {
+        // Keep the name on upcoming bookings and waitlist spots in step with the profile.
+        const today = todayIso();
+        for (const [id, sl] of Object.entries(state.slots)) {
+          if (sl.date >= today && Array.isArray(sl.uids) && sl.uids.includes(uid)) {
+            await editRoster(id, (u, n) => { n[uid] = name; return [u, n]; }); moved++;
+          }
+        }
+        for (const w of state.waitlist.filter((x) => x.uid === uid && x.date >= today))
+          await setDoc(doc(db, "waitlist", w.id), { name }, { merge: true }).catch(() => {});
+      }
+      state.pEdit = null; state.pDraft = null;
+      toast("Saved " + name + (moved ? " (and updated " + moved + " upcoming booking" + (moved > 1 ? "s" : "") + ")" : "") + ".");
+      renderRows();
+    } catch (err) { btn.disabled = false; btn.textContent = "Save changes"; fail(err); }
+  });
 }
 
 async function removePlayer(uid) {
