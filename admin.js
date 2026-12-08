@@ -595,7 +595,7 @@ function renderLeaderboard() {
   const when = (iso) => iso ? new Date(iso).toLocaleString("en-CA", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
   const status = f.error
     ? '<p class="closed-note" style="margin:0">Last check failed ' + esc(when(f.errorAt)) + ": " + esc(f.error) + "</p>"
-    : f.at ? '<p class="muted small" style="margin:0">Last checked with TrackMan ' + esc(when(f.at)) + ". It checks every hour.</p>"
+    : f.at ? '<p class="muted small" style="margin:0">Last checked with TrackMan ' + esc(when(f.at)) + " · checks every hour.</p>"
     : '<p class="muted small" style="margin:0">Not checked yet. After you add a tournament, tap Refresh now; scores arrive within about 5 minutes.</p>';
   const tours = (tm.tournaments || []).map((tid) =>
     '<div class="org-row"><span>' + esc(names[tid] || "TrackMan tournament (name appears after the next check)") + '</span><button type="button" class="btn-danger-quiet" data-tm-remove="' + esc(tid) + '">Remove</button></div>').join("");
