@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaderboard · The Bunker East Monday League</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b2a1f">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="lb-page">
+
+<header class="admin-top">
+  <div class="wrap">
+    <div class="brand"><a class="brand-site" href="https://golfbunker.ca/" target="_blank" rel="noopener" title="Visit The Bunker (opens in a new tab)"><img class="brand-logo" src="bunker-logo.png" alt="The Bunker website (opens in a new tab)" width="568" height="174"></a><a class="brand-tag" href="book.html" aria-label="Monday League home">EAST</a></div>
+    <div class="topbar-right">
+      <a href="book.html" class="pill-admin">Book a bay</a>
+      <a href="admin.html" class="pill-admin hidden" id="admin-link">Admin</a>
+      <button type="button" class="header-link" data-signout>Sign out</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap lb-main">
+  <div class="lb-intro">
+    <span class="badge-dark">Season 3 · Order of merit</span>
+    <h1>Leaderboard</h1>
+    <p class="muted">Net scores from TrackMan, league players only. Points per round: 15, 12, 10, 9, 8 … 1. Your best 12 of the 20 rounds count.</p>
+  </div>
+
+  <section class="mboard-wrap" aria-labelledby="leaders-title">
+    <div class="mboard">
+      <h2 class="mboard-title" id="leaders-title">Leaders</h2>
+      <div id="board"><p class="mboard-empty">Loading the leaderboard…</p></div>
+    </div>
+    <div class="mboard-post" aria-hidden="true"></div>
+    <div class="mboard-base"><span>Monday League East</span></div>
+    <p class="small muted mboard-note" id="updated"></p>
+  </section>
+
+  <section class="rounds" aria-labelledby="rounds-title">
+    <h2 id="rounds-title">Week by week</h2>
+    <div id="rounds"></div>
+  </section>
+</main>
+
+<footer class="site">
+  <div class="wrap"><span class="display">The Bunker East · Monday League</span><span>Scores from TrackMan. Updated through the week as rounds are played; final once TrackMan closes the round.</span></div>
+</footer>
+<script type="module" src="leaderboard.js"></script>
+</body>
+</html>

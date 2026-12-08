@@ -5,6 +5,7 @@ import {
   db, LEAGUE, esc, safeUrl, fmtDate, todayIso, initials, slotId,
   toast, friendlyError, requireMember, wireSignOut
 } from "./common.js";
+import { compute } from "./standings.js";
 
 const $ = (id) => document.getElementById(id);
 const panel = $("panel");
@@ -13,7 +14,7 @@ const MAX = LEAGUE.maxPerBay;
 const state = {
   tab: "players", q: "", players: [], weeks: [], slots: {}, admins: [],
   waitlist: [], broadcasts: [], announcement: null, annDraft: null, mailDraft: { subject: "", body: "" },
-  editing: null, draft: {}, pEdit: null, pDraft: null, bookWeek: null, armed: null, pending: false, loaded: { p: false, w: false, s: false, a: false }
+  editing: null, draft: {}, pEdit: null, pDraft: null, tm: null, tmRaw: null, tmFetch: {}, tmDraft: {}, bookWeek: null, armed: null, pending: false, loaded: { p: false, w: false, s: false, a: false }
 };
 
 wireSignOut();
@@ -41,6 +42,14 @@ onSnapshot(collection(db, "waitlist"), (snap) => {
 }, () => {});
 onSnapshot(query(collection(db, "broadcasts"), orderBy("createdAt", "desc")), (snap) => {
   state.broadcasts = snap.docs.map((d) => ({ id: d.id, ...d.data() })); refresh();
+}, () => {});
+onSnapshot(doc(db, "config", "trackman"), (snap) => {
+  state.tm = snap.exists() ? snap.data() : { tournaments: [], map: {} }; refresh();
+}, () => {});
+onSnapshot(doc(db, "config", "standings"), (snap) => {
+  const d = snap.exists() ? snap.data() : {};
+  try { state.tmRaw = d.json ? JSON.parse(d.json) : null; } catch { state.tmRaw = null; }
+  state.tmFetch = { at: d.fetchedAt || "", error: d.error || "", errorAt: d.errorAt || "" }; refresh();
 }, () => {});
 onSnapshot(doc(db, "config", "announcement"), (snap) => {
   state.announcement = snap.exists() ? snap.data() : null; refresh();
@@ -95,7 +104,7 @@ function render() {
   const L = state.loaded;
   if (!(L.p && L.w && L.s && L.a)) return;
   renderKpis();
-  ({ players: renderPlayers, courses: renderCourses, bookings: renderBookings, messages: renderMessages, settings: renderSettings })[state.tab]();
+  ({ players: renderPlayers, courses: renderCourses, bookings: renderBookings, messages: renderMessages, leaderboard: renderLeaderboard, settings: renderSettings })[state.tab]();
 }
 
 function renderKpis() {
@@ -211,6 +220,10 @@ function wireEditRow() {
         }
         for (const w of state.waitlist.filter((x) => x.uid === uid && x.date >= today))
           await setDoc(doc(db, "waitlist", w.id), { name }, { merge: true }).catch(() => {});
+        const tmMap = { ...((state.tm && state.tm.map) || {}) };
+        let hit = false;
+        for (const k of Object.keys(tmMap)) if (tmMap[k] && tmMap[k].uid === uid) { tmMap[k] = { uid, name }; hit = true; }
+        if (hit) await saveTm({ map: tmMap });
       }
       state.pEdit = null; state.pDraft = null;
       toast("Saved " + name + (moved ? " (and updated " + moved + " upcoming booking" + (moved > 1 ? "s" : "") + ")" : "") + ".");
@@ -228,6 +241,10 @@ async function removePlayer(uid) {
     }
   }
   for (const w of state.waitlist.filter((x) => x.uid === uid)) await deleteDoc(doc(db, "waitlist", w.id)).catch(() => {});
+  const tmMap = { ...((state.tm && state.tm.map) || {}) };
+  const before = Object.keys(tmMap).length;
+  for (const k of Object.keys(tmMap)) if (tmMap[k] && tmMap[k].uid === uid) delete tmMap[k];
+  if (Object.keys(tmMap).length !== before) await saveTm({ map: tmMap });
   await deleteDoc(doc(db, "players", uid));
 }
 
@@ -540,6 +557,126 @@ function renderMessages() {
 }
 
 // ── Settings ──
+// ── Leaderboard (TrackMan) ──
+function tmIdFrom(text) {
+  const t = String(text || "").trim();
+  const m = t.match(/tournaments\/([^/?#\s]+)/);
+  if (m) return decodeURIComponent(m[1]);
+  return /^[A-Za-z0-9+/=_-]{20,}$/.test(t) ? t : "";
+}
+
+// Writes the whole config/trackman doc so removed matches really go away.
+async function saveTm(patch) {
+  const cur = state.tm || {};
+  const next = { tournaments: cur.tournaments || [], map: cur.map || {}, refresh: !!cur.refresh, ...patch };
+  await setDoc(doc(db, "config", "trackman"), next);
+  state.tm = next;
+}
+
+function suggestFor(tmName) {
+  const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const letters = (s) => norm(s).replace(/[^a-z]/g, "");
+  const n = letters(tmName);
+  if (!n) return "";
+  const hits = state.players.filter((p) => {
+    const full = letters(p.name);
+    const parts = norm(p.name).split(/[^a-z]+/).filter((x) => x.length > 2);
+    return full === n || parts.includes(n) || (n.length > 4 && full.startsWith(n));
+  });
+  return hits.length === 1 ? hits[0].uid : "";
+}
+
+function renderLeaderboard() {
+  const tm = state.tm || { tournaments: [], map: {} };
+  const raw = state.tmRaw;
+  const names = {};
+  ((raw && raw.tournaments) || []).forEach((t) => { names[t.tid] = t.name; });
+  const f = state.tmFetch || {};
+  const when = (iso) => iso ? new Date(iso).toLocaleString("en-CA", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  const status = f.error
+    ? '<p class="closed-note" style="margin:0">Last check failed ' + esc(when(f.errorAt)) + ": " + esc(f.error) + "</p>"
+    : f.at ? '<p class="muted small" style="margin:0">Last checked with TrackMan ' + esc(when(f.at)) + ". It checks every hour.</p>"
+    : '<p class="muted small" style="margin:0">Not checked yet. After you add a tournament, tap Refresh now; scores arrive within about 5 minutes.</p>';
+  const tours = (tm.tournaments || []).map((tid) =>
+    '<div class="org-row"><span>' + esc(names[tid] || "TrackMan tournament (name appears after the next check)") + '</span><button type="button" class="btn-danger-quiet" data-tm-remove="' + esc(tid) + '">Remove</button></div>').join("");
+
+  const players = Object.entries((raw && raw.players) || {}).sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+  const map = tm.map || {};
+  const rows = players.map(([pid, p]) => {
+    const cur = map[pid] ? (map[pid].ignore ? "ignore" : map[pid].uid) : "";
+    const sug = cur ? "" : suggestFor(p.name);
+    const val = state.tmDraft[pid] !== undefined ? state.tmDraft[pid] : (cur || sug);
+    const opts = '<option value="">Not matched (not scored)</option><option value="ignore"' + (val === "ignore" ? " selected" : "") + ">Not a league player (ignore)</option>" +
+      state.players.map((q) => '<option value="' + esc(q.uid) + '"' + (val === q.uid ? " selected" : "") + ">" + esc(q.name) + "</option>").join("");
+    const note = cur ? (cur === "ignore" ? "Ignored" : "Matched") : sug && state.tmDraft[pid] === undefined ? "Suggested, not saved" : "Needs a match";
+    return '<tr><td><b>' + esc(p.name) + '</b></td><td><select class="tm-sel" data-pid="' + esc(pid) + '" aria-label="League player for ' + esc(p.name) + '">' + opts + '</select></td><td class="muted small nowrap">' + esc(note) + "</td></tr>";
+  }).join("");
+  const s = compute(raw, map, state.weeks.map((w) => ({ date: w.date || w.id, course: w.course })));
+  const preview = s.table.slice(0, 5).map((p) => '<div class="bc-row"><b>' + esc(p.label + ". " + p.name) + "</b><span>" + p.total + " pts · " + p.played + " rds</span></div>").join("");
+
+  panel.innerHTML =
+    '<div class="settings">' +
+      '<div class="panel"><h2>TrackMan tournament</h2>' +
+        '<p class="muted" style="margin:0">Paste the link to the league\'s order-of-merit tournament from the TrackMan portal (Tournaments, then open it). Add another if the season continues in a new tournament.</p>' +
+        (tours || '<p class="muted small" style="margin:0">No tournament added yet.</p>') +
+        '<label class="field">Tournament link<input id="tm-link" placeholder="https://portal.trackmangolf.com/player/tournaments/…"></label>' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap"><button type="button" class="btn btn-dark btn-sm" id="tm-add">Add tournament</button>' +
+        '<button type="button" class="btn btn-outline btn-sm" id="tm-refresh"' + (tm.refresh ? " disabled" : "") + ">" + (tm.refresh ? "Refresh requested…" : "Refresh now") + "</button>" +
+        '<a class="btn btn-outline btn-sm" href="leaderboard.html">Open the leaderboard</a></div>' + status +
+      "</div>" +
+      '<div class="panel"><h2>Top of the board</h2>' +
+        (preview || '<p class="muted" style="margin:0">Nothing scored yet. Match players below and their rounds count straight away.</p>') +
+        '<p class="muted small" style="margin:0">Only matched league players score: 15, 12, 10, 9 … 1 points per round, best 12 rounds count. This week\'s round counts as scores come in.</p>' +
+      "</div>" +
+    "</div>" +
+    '<section class="panel"><div class="panel-bar"><div><h2 style="margin:0">Match TrackMan players</h2><p class="muted small" style="margin:4px 0 0">TrackMan shows usernames. Pick the league player for each one. Anyone not matched, or marked as not a league player, is left off the leaderboard.</p></div>' +
+      '<button type="button" class="btn btn-dark btn-sm" id="tm-save"' + (players.length ? "" : " disabled") + ">Save matches</button></div>" +
+      (players.length
+        ? '<div class="table-scroll"><table class="data" style="min-width:560px"><thead><tr><th>TrackMan name</th><th>League player</th><th>Status</th></tr></thead><tbody>' + rows + "</tbody></table></div>"
+        : '<p class="muted" style="margin:0;padding:0 20px 20px">TrackMan players show up here after the first check of your tournament.</p>') +
+    "</section>";
+
+  $("tm-add").addEventListener("click", async () => {
+    const id = tmIdFrom($("tm-link").value);
+    if (!id) return toast("That doesn't look like a TrackMan tournament link.", "error");
+    if ((tm.tournaments || []).includes(id)) return toast("That tournament is already added.", "error");
+    try { await saveTm({ tournaments: [...(tm.tournaments || []), id], refresh: true }); toast("Added. Scores arrive within about 5 minutes."); render(); }
+    catch (err) { fail(err); }
+  });
+  panel.querySelectorAll("[data-tm-remove]").forEach((b) => b.addEventListener("click", async () => {
+    if (!arm("tmrm:" + b.dataset.tmRemove, b, "Tap again to remove")) return;
+    state.armed = null;
+    try { await saveTm({ tournaments: (tm.tournaments || []).filter((x) => x !== b.dataset.tmRemove), refresh: true }); toast("Tournament removed."); render(); }
+    catch (err) { fail(err); }
+  }));
+  $("tm-refresh").addEventListener("click", async () => {
+    if (!(tm.tournaments || []).length) return toast("Add a tournament first.", "error");
+    try { await saveTm({ refresh: true }); toast("Refresh requested. New scores within about 5 minutes."); render(); }
+    catch (err) { fail(err); }
+  });
+  panel.querySelectorAll(".tm-sel").forEach((sel) => sel.addEventListener("change", () => { state.tmDraft[sel.dataset.pid] = sel.value; }));
+  const save = $("tm-save");
+  if (save) save.addEventListener("click", async () => {
+    const next = { ...map };
+    panel.querySelectorAll(".tm-sel").forEach((sel) => {
+      const pid = sel.dataset.pid, v = sel.value;
+      if (!v) delete next[pid];
+      else if (v === "ignore") next[pid] = { ignore: true };
+      else next[pid] = { uid: v, name: (state.players.find((q) => q.uid === v) || {}).name || "Player" };
+    });
+    const dup = {};
+    for (const k of Object.keys(next)) if (next[k].uid) (dup[next[k].uid] = dup[next[k].uid] || []).push(k);
+    save.disabled = true; save.textContent = "Saving…";
+    try {
+      await saveTm({ map: next });
+      state.tmDraft = {};
+      const twice = Object.values(dup).filter((x) => x.length > 1).length;
+      toast("Matches saved." + (twice ? " Note: a league player is matched to more than one TrackMan name; their best score each round counts." : ""));
+      render();
+    } catch (err) { save.disabled = false; save.textContent = "Save matches"; fail(err); }
+  });
+}
+
 function renderSettings() {
   const orgs = state.admins.map((a) => '<div class="org-row"><span>' + esc(nameOf(a.uid) !== "Player" ? nameOf(a.uid) : (a.name || a.uid)) + "</span>" +
     (a.uid === user.uid ? '<span class="small muted">You</span>' : '<button type="button" class="btn-danger-quiet" data-unorg="' + esc(a.uid) + '">Remove</button>') + "</div>").join("");
